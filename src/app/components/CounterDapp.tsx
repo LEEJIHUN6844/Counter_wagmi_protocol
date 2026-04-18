@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { formatUnits } from "viem";
+import { useMemo, useState, useEffect } from "react";
+import { formatUnits, parseEther } from "viem";
 import {
   useConnect,
   useConnection,
@@ -10,7 +10,7 @@ import {
   useSwitchChain,
   useWaitForTransactionReceipt,
   useWriteContract,
-} from "wagmi";
+} from "wagmi"; 
 import { sepolia } from "wagmi/chains";
 import { contract } from "@/contract";
 
@@ -20,37 +20,37 @@ function shortAddress(address?: string) {
 }
 
 export default function CounterDapp() {
+  const [isMounted, setIsMounted] = useState(false);
+  const [message, setMessage] = useState("");
+  const [amount, setAmount] = useState("");
+
   const connection = useConnection();
   const { disconnect } = useDisconnect();
   const { switchChain, isPending: isSwitching } = useSwitchChain();
-
-  const { connect, connectors, isPending: isConnecting, error: connectError } =
-    useConnect();
+  const { connect, connectors, isPending: isConnecting, error: connectError } = useConnect();
 
   const injectedConnector = useMemo(
     () => connectors.find((c) => c.type === "injected") ?? connectors[0],
-    [connectors],
+    [connectors]
   );
 
+  // 팁 목록 가져오기
   const {
-    data: counter,
-    isLoading: isCounterLoading,
-    error: counterError,
-    refetch: refetchCounter,
+    data: tips,
+    isLoading: isTipsLoading,
+    error: tipsError,
+    refetch: refetchTips,
   } = useReadContract({
     ...contract,
-    functionName: "getCounter",
-    query: {
-      enabled: true,
-    },
+    functionName: "getAllTips",
   });
 
   const { data: owner } = useReadContract({
     ...contract,
     functionName: "owner",
-    query: { enabled: true },
   });
 
+  // 팁 보내기
   const {
     data: txHash,
     writeContractAsync,
@@ -64,9 +64,6 @@ export default function CounterDapp() {
     error: receiptError,
   } = useWaitForTransactionReceipt({
     hash: txHash,
-    query: {
-      enabled: Boolean(txHash),
-    },
   });
 
   const [actionError, setActionError] = useState<string | null>(null);
@@ -74,40 +71,54 @@ export default function CounterDapp() {
   const isOnSepolia = connection.chainId === sepolia.id;
   const canWrite = connection.isConnected && isOnSepolia && !isWriting;
 
-  async function runWrite(functionName: "incrementCounter" | "decrementCounter" | "resetCounter") {
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  
+  useEffect(() => {
+    if (isConfirmed) {
+      refetchTips();
+      setMessage("");
+      setAmount("");
+    }
+  }, [isConfirmed, refetchTips]);
+
+  async function handleSendTip() {
     setActionError(null);
+    if (!message || !amount) {
+      setActionError("메시지와 금액을 모두 입력해주세요.");
+      return;
+    }
+    
     try {
       await writeContractAsync({
         ...contract,
-        functionName,
+        functionName: "sendTip",
+        args: [message],
+        value: parseEther(amount),
       });
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
     }
   }
 
-  // 트랜잭션 확정되면 값 새로고침
-  if (isConfirmed) {
-    // react 렌더 중 refetch 루프를 피하려고, hash가 있을 때만 1회성으로 처리
-    // (wagmi/query 캐시 덕에 과도한 네트워크 요청은 발생하지 않습니다)
-    void refetchCounter();
-  }
-
-  const counterText =
-    typeof counter === "bigint" ? formatUnits(counter, 0) : "—";
+  if (!isMounted) return null;
 
   return (
-    <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 text-zinc-950 dark:bg-black dark:text-zinc-50">
+    <div className="flex min-h-screen flex-col items-center bg-zinc-50 px-6 py-12 text-zinc-950 dark:bg-black dark:text-zinc-50">
       <div className="w-full max-w-2xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        
+        {/* 헤더 및 지갑 연결부 */}
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between mb-8">
           <div className="space-y-1">
-            <h1 className="text-2xl font-semibold tracking-tight">Sepolia Counter</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">Sepolia Tip Jar ☕️</h1>
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
               컨트랙트: <span className="font-mono">{shortAddress(contract.address)}</span>
             </p>
             {typeof owner === "string" && (
               <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                Owner: <span className="font-mono">{shortAddress(owner)}</span>
+                운영자: <span className="font-mono">{shortAddress(owner)}</span>
               </p>
             )}
           </div>
@@ -116,15 +127,12 @@ export default function CounterDapp() {
             {connection.isConnected ? (
               <>
                 <div className="text-sm text-zinc-600 dark:text-zinc-400">
-                  연결됨:{" "}
-                  <span className="font-mono text-zinc-950 dark:text-zinc-50">
-                    {shortAddress(connection.address)}
-                  </span>
+                  내 지갑: <span className="font-mono text-zinc-950 dark:text-zinc-50">{shortAddress(connection.address)}</span>
                 </div>
                 <div className="flex gap-2">
                   {!isOnSepolia && (
                     <button
-                      className="h-10 rounded-full border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:hover:bg-zinc-900"
+                      className="h-10 rounded-full border border-amber-500 text-amber-600 px-4 text-sm font-medium hover:bg-amber-50"
                       onClick={() => switchChain({ chainId: sepolia.id })}
                       disabled={isSwitching}
                     >
@@ -141,121 +149,98 @@ export default function CounterDapp() {
               </>
             ) : (
               <button
-                className="h-10 rounded-full bg-zinc-950 px-4 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
+                className="h-10 rounded-full bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
                 onClick={() => injectedConnector && connect({ connector: injectedConnector })}
                 disabled={!injectedConnector || isConnecting}
               >
-                지갑 연결(Injected)
+                지갑 연결하기
               </button>
-            )}
-            {connectError && (
-              <p className="text-xs text-red-600 dark:text-red-400">
-                {connectError.message}
-              </p>
             )}
           </div>
         </div>
 
-        <div className="mt-8 grid gap-6">
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-6 dark:border-zinc-800 dark:bg-zinc-900/30">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex-1">
-                <div className="py-6 text-center font-mono text-6xl font-semibold tabular-nums tracking-tight sm:text-7xl">
-                  {isCounterLoading ? "로딩…" : counterText}
-                </div>
-              </div>
-            </div>
-            {counterError && (
-              <p className="mt-3 text-xs text-red-600 dark:text-red-400">
-                {counterError.message}
-              </p>
-            )}
-            {!connection.isConnected && (
-              <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-400">
-                읽기는 지갑 없이도 가능하지만, 쓰기(증가/감소/리셋)는 지갑 연결이 필요해요.
-              </p>
-            )}
-            {connection.isConnected && !isOnSepolia && (
-              <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">
-                현재 네트워크가 Sepolia가 아닙니다. Sepolia로 전환 후 트랜잭션을 실행하세요.
-              </p>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                컨트롤
-              </div>
-              <div className="text-xs text-zinc-600 dark:text-zinc-400">
-                {canWrite ? "트랜잭션 실행 가능" : "지갑 연결/네트워크 확인"}
-              </div>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {/* 팁 보내기 입력 폼 */}
+        <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-6 shadow-inner dark:border-zinc-800 dark:bg-zinc-900/30 mb-8">
+          <h2 className="text-lg font-semibold mb-4">팁 보내기</h2>
+          <div className="flex flex-col gap-3">
+            <input
+              type="text"
+              placeholder="응원 메시지를 남겨주세요!"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              className="w-full rounded-xl border border-zinc-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950"
+            />
+            <div className="flex gap-3">
+              <input
+                type="number"
+                placeholder="금액 (ETH)"
+                step="0.001"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="flex-1 rounded-xl border border-zinc-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950"
+              />
               <button
-                className="h-11 rounded-xl bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-                onClick={() => runWrite("incrementCounter")}
-                disabled={!canWrite}
+                className="rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                onClick={handleSendTip}
+                disabled={!canWrite || !message || !amount}
               >
-                +1 증가
-              </button>
-              <button
-                className="h-11 rounded-xl border border-zinc-200 bg-zinc-50 text-sm font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900/40 dark:text-zinc-50 dark:hover:bg-zinc-900/70"
-                onClick={() => runWrite("resetCounter")}
-                disabled={!canWrite}
-              >
-                리셋
-              </button>
-              <button
-                className="h-11 rounded-xl bg-rose-600 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50 dark:bg-rose-500 dark:hover:bg-rose-400"
-                onClick={() => runWrite("decrementCounter")}
-                disabled={!canWrite}
-              >
-                -1 감소
+                전송하기
               </button>
             </div>
           </div>
-
-          <div className="space-y-2 text-sm">
-            {(isWriting || isConfirming) && (
-              <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950">
-                <div className="font-medium">
-                  {isWriting ? "지갑에서 서명 요청 중…" : "트랜잭션 확정 대기 중…"}
-                </div>
-                {txHash && (
-                  <div className="mt-1 break-all font-mono text-xs text-zinc-600 dark:text-zinc-400">
-                    {txHash}
-                  </div>
-                )}
-              </div>
+          
+          {/* 에러 및 진행상태 알림 */}
+          <div className="mt-4 space-y-2 text-sm">
+            {!connection.isConnected && <p className="text-zinc-500">팁을 보내려면 지갑을 연결해주세요.</p>}
+            {actionError && <p className="text-red-500">{actionError}</p>}
+            {(writeError || receiptError) && (
+               <p className="text-red-500 break-all">{writeError?.message || receiptError?.message}</p>
             )}
+            {isWriting && <p className="text-blue-500">메타마스크 서명 대기 중...</p>}
+            {isConfirming && <p className="text-amber-500">블록체인에 기록 중입니다. 잠시만 기다려주세요...</p>}
+            {isConfirmed && <p className="text-emerald-500 font-semibold">팁 전송 성공! 목록을 확인해보세요.</p>}
+          </div>
+        </div>
 
-            {(writeError || receiptError || actionError) && (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-200">
-                <div className="font-medium">오류</div>
-                <div className="mt-1 text-xs">
-                  {actionError ??
-                    writeError?.message ??
-                    receiptError?.message ??
-                    "알 수 없는 오류"}
-                </div>
-              </div>
-            )}
-
-            {isConfirmed && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900 dark:border-emerald-900/40 dark:bg-emerald-950/30 dark:text-emerald-100">
-                <div className="font-medium">성공적으로 반영됐어요.</div>
-                {txHash && (
-                  <div className="mt-1 break-all font-mono text-xs opacity-80">
-                    {txHash}
+        {/* 팁 목록 리스트 */}
+        <div>
+          <h2 className="text-lg font-semibold mb-4 flex items-center justify-between">
+            최근 팁 내역
+            <span className="text-sm font-normal text-zinc-500">{Array.isArray(tips) ? tips.length : 0}건</span>
+          </h2>
+          
+          <div className="space-y-3">
+            {isTipsLoading ? (
+              <p className="text-center text-sm py-8 text-zinc-500">목록을 불러오는 중입니다...</p>
+            ) : tipsError ? (
+  <div className="text-center py-8">
+    <p className="text-sm text-red-500 font-bold">목록을 불러오지 못했습니다.</p>
+    <p className="text-xs text-red-400 mt-2 break-all">{tipsError.message}</p>
+  </div>
+) : Array.isArray(tips) && tips.length > 0 ? (
+              [...tips].reverse().map((tip: any, index: number) => (
+                <div key={index} className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="font-mono text-sm text-blue-600 dark:text-blue-400">
+                      {shortAddress(tip.sender)}
+                    </span>
+                    <span className="text-xs text-zinc-500">
+                      {new Date(Number(tip.timestamp) * 1000).toLocaleString()}
+                    </span>
                   </div>
-                )}
-              </div>
+                  <p className="text-sm mb-2">&quot;{tip.message}&quot;</p>
+                  <p className="text-sm font-semibold">
+                    <span className="text-indigo-600 dark:text-indigo-400">{formatUnits(tip.amount, 18)}</span> ETH
+                  </p>
+                </div>
+              ))
+            ) : (
+              <p className="text-center text-sm py-8 text-zinc-500">아직 받은 팁이 없습니다. 첫 팁의 주인공이 되어보세요!</p>
             )}
           </div>
         </div>
+
       </div>
     </div>
   );
 }
-
